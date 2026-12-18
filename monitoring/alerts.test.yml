@@ -1,0 +1,31 @@
+rule_files: [alerts.yml]
+evaluation_interval: 1h
+tests:
+  - interval: 1h
+    input_series:
+      - { series: 'up{job="forecast-api"}', values: "0x6" }
+      - { series: forecast_data_age_seconds, values: "300000x6" }
+      - { series: 'forecast_job_failed{job="score"}', values: "1x6" }
+      - { series: 'forecast_input_psi{feature="epss"}', values: "0.4x6" }
+      - { series: 'forecast_input_psi{feature="age_days"}', values: "0.1x6" }
+    alert_rule_test:
+      - { eval_time: 6h, alertname: ApiDown, exp_alerts: [{ exp_labels: { job: forecast-api }, exp_annotations: { summary: "The API does not answer", runbook: docs/04-runbook.md#apidown } }] }
+      - { eval_time: 6h, alertname: ScoresStale, exp_alerts: [{ exp_annotations: { summary: "Scores are more than 3 days old", runbook: docs/04-runbook.md#scoresstale } }] }
+      - { eval_time: 6h, alertname: JobFailing, exp_alerts: [{ exp_labels: { job: score }, exp_annotations: { summary: "The score job keeps failing", runbook: docs/04-runbook.md#jobfailing } }] }
+      - { eval_time: 6h, alertname: InputDrift, exp_alerts: [{ exp_labels: { feature: epss }, exp_annotations: { summary: "epss no longer looks like the training data", runbook: docs/04-runbook.md#inputdrift } }] }
+  - interval: 1h
+    name: worse than EPSS, with enough checked lists
+    input_series:
+      - { series: 'forecast_live_caught{source="model"}', values: "1x60" }
+      - { series: 'forecast_live_caught{source="epss"}', values: "3x60" }
+      - { series: forecast_outcomes_checked, values: "30x60" }
+    alert_rule_test:
+      - { eval_time: 50h, alertname: WorseThanEpss, exp_alerts: [{ exp_annotations: { summary: "Checked predictions are worse than the plain EPSS list", runbook: docs/04-runbook.md#worsethanepss } }] }
+  - interval: 1h
+    name: too few checked lists to judge
+    input_series:
+      - { series: 'forecast_live_caught{source="model"}', values: "1x60" }
+      - { series: 'forecast_live_caught{source="epss"}', values: "3x60" }
+      - { series: forecast_outcomes_checked, values: "5x60" }
+    alert_rule_test:
+      - { eval_time: 50h, alertname: WorseThanEpss, exp_alerts: [] }

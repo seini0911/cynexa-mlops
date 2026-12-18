@@ -1,0 +1,26 @@
+{
+	auto_https disable_redirects
+	servers {
+		listener_wrappers {
+			http_redirect
+			tls
+		}
+	}
+}
+
+https://{$SITE_HOST}:{$SITE_PORT} {
+	tls /certs/{$SITE_HOST}.crt /certs/{$SITE_HOST}.key
+	redir / /docs
+
+	# Only these paths are public. /metrics stays private.
+	@public path /docs /openapi.json /healthz /v1/*
+	handle @public {
+		request_body {
+			max_size 1KB
+		}
+		reverse_proxy api:8000
+	}
+	handle {
+		respond 404
+	}
+}

@@ -1,0 +1,54 @@
+# Test -> build -> scan -> start and call the API. The server builds the same commit itself.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  UV_VERSION: "0.14.0"
+  TRIVY: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: pipx install "uv==$UV_VERSION"
+      - run: uv sync --locked --extra worker
+      - run: uv run --no-sync ruff check .
+      - run: uv run --no-sync ruff format --check .
+      - run: uv run --no-sync pytest -q
+      - name: Alert rule tests
+        run: >
+          docker run --rm -v "$PWD/monitoring:/m:ro" -w /m --entrypoint promtool
+          prom/prometheus:v3.16.0 test rules alerts.test.yml
+
+  images:
+    needs: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        target: [api, worker]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build --target ${{ matrix.target }} -t image:ci .
+      - name: Scan
+        run: >
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY" image --timeout 20m
+          --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 image:ci
+      - name: Start the API and call it
+        if: matrix.target == 'api'
+        run: |
+          docker run -d --name api --read-only --tmpfs /tmp --cap-drop ALL -p 8000:8000 image:ci
+          curl -sS --fail --retry 20 --retry-delay 2 --retry-all-errors http://localhost:8000/healthz
+      - name: Start the worker's command line
+        if: matrix.target == 'worker'
+        run: docker run --rm --read-only --tmpfs /tmp --cap-drop ALL image:ci forecast --help

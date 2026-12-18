@@ -1,0 +1,43 @@
+[project]
+name = "cynexa-mlops"
+version = "0.1.0"
+description = "Predicts which known vulnerabilities will be exploited next, with the full MLOps loop around it"
+readme = "README.md"
+requires-python = ">=3.12,<3.14"
+# Only what the API needs. The worker adds the training tools.
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "pandas>=2.2",
+    "pyarrow>=17",
+    "prometheus-client>=0.20",
+]
+
+[project.optional-dependencies]
+worker = ["mlflow>=3.0", "scikit-learn>=1.5", "skops>=0.11", "httpx>=0.27"]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6", "httpx>=0.27"]
+
+[project.scripts]
+forecast = "forecast.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/forecast"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S"]
+ignore = ["S311"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

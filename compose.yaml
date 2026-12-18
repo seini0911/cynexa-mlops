@@ -1,0 +1,101 @@
+# The whole system on one shared server. Only Caddy is public.
+# Every service has a memory limit and capped logs, so it cannot harm its neighbours.
+name: cynexa-mlops
+
+x-defaults: &defaults
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
+
+services:
+  # Trains every 30 days and scores every day. Uses memory only while a job runs.
+  worker:
+    <<: *defaults
+    image: cynexa-mlops-worker:${TAG:?set by deploy.sh}
+    read_only: true
+    tmpfs: [/tmp, /home/app]
+    volumes: ["data:/data", "serving:/data/serving"]
+    mem_limit: 3g
+    cpus: 2
+    networks: [edge] # needs the internet to download data; nothing can call it
+
+  api:
+    <<: *defaults
+    image: cynexa-mlops-api:${TAG:?set by deploy.sh}
+    read_only: true
+    tmpfs: [/tmp]
+    volumes: ["serving:/data/serving:ro"]
+    mem_limit: 1g
+    cpus: 1
+    networks: [inside] # no route to the internet
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/healthz')"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  caddy:
+    <<: *defaults
+    image: caddy:2.10-alpine
+    cap_add: [NET_BIND_SERVICE] # the caddy binary does not start without it
+    environment:
+      SITE_HOST: ${SITE_HOST:?missing in .env}
+      SITE_PORT: ${SITE_PORT:?missing in .env}
+    # The certificate is renewed outside this project, so read it again once a day.
+    command:
+      - sh
+      - -c
+      - |
+        (while sleep 86400; do caddy reload --force --config /etc/caddy/Caddyfile; done) &
+        exec caddy run --config /etc/caddy/Caddyfile
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${CERT_DIR:?missing in .env}:/certs:ro
+    tmpfs: [/data, /config]
+    ports: ["${SITE_PORT}:${SITE_PORT}"]
+    mem_limit: 128m
+    cpus: 0.5
+    networks: [inside, edge]
+    depends_on: { api: { condition: service_healthy } }
+
+  # Private: reach both through an SSH tunnel.
+  prometheus:
+    <<: *defaults
+    image: prom/prometheus:v3.16.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=180d
+      - --storage.tsdb.retention.size=500MB
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    ports: ["127.0.0.1:19092:9090"]
+    mem_limit: 384m
+    cpus: 0.5
+    networks: [inside, edge]
+
+  grafana:
+    <<: *defaults
+    image: grafana/grafana:13.3.2
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?missing in .env}
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["127.0.0.1:13003:3000"]
+    mem_limit: 768m
+    cpus: 0.5
+    networks: [inside, edge]
+
+networks:
+  inside: { internal: true }
+  edge:
+
+volumes:
+  data:
+  serving:
+  prometheus-data:

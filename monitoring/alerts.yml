@@ -1,0 +1,31 @@
+groups:
+  - name: forecast
+    rules:
+      - alert: ApiDown
+        expr: up{job="forecast-api"} == 0
+        for: 5m
+        annotations: { summary: "The API does not answer", runbook: docs/04-runbook.md#apidown }
+      - alert: ScoresStale
+        expr: forecast_data_age_seconds > 3 * 86400
+        for: 10m
+        annotations: { summary: "Scores are more than 3 days old", runbook: docs/04-runbook.md#scoresstale }
+      - alert: JobFailing
+        expr: forecast_job_failed == 1
+        for: 4h
+        annotations: { summary: "The {{ $labels.job }} job keeps failing", runbook: docs/04-runbook.md#jobfailing }
+      - alert: ModelOld
+        expr: forecast_model_age_seconds > 130 * 86400
+        for: 1h
+        annotations: { summary: "No new model has passed the gate for months", runbook: docs/04-runbook.md#modelold }
+      - alert: InputDrift
+        expr: forecast_input_psi > 0.25
+        for: 2h
+        annotations: { summary: "{{ $labels.feature }} no longer looks like the training data", runbook: docs/04-runbook.md#inputdrift }
+      # The alert that matters most: a free list would have done better than the model.
+      - alert: WorseThanEpss
+        expr: >
+          sum(avg_over_time(forecast_live_caught{source="model"}[30d]))
+          < sum(avg_over_time(forecast_live_caught{source="epss"}[30d]))
+          and on() forecast_outcomes_checked >= 30
+        for: 1d
+        annotations: { summary: "Checked predictions are worse than the plain EPSS list", runbook: docs/04-runbook.md#worsethanepss }
