@@ -39,3 +39,7 @@ def main() -> None:
         from forecast.registry import rollback
 
         rollback(root)
+
+
+if __name__ == "__main__":  # the worker starts jobs with "python -m forecast.cli"
+    main()

@@ -1,3 +1,4 @@
+import time
 from datetime import UTC, datetime, timedelta
 
 import mlflow
@@ -8,7 +9,7 @@ import pytest
 from forecast import registry, train
 from forecast.features import FEATURES
 from forecast.registry import check_gate
-from forecast.worker import due, read, step
+from forecast.worker import PROOF, call, due, read, step
 
 NOW = datetime(2026, 1, 10, 16, tzinfo=UTC)
 
@@ -87,22 +88,45 @@ def test_schedule():
     assert due(scored, NOW + timedelta(days=31)) == "train"
 
 
-def test_first_start_trains_then_scores(tmp_path):
-    ran = []
+def fake(root, codes=None, ran=None):
+    """A job runner that writes what the real jobs write."""
 
     def job(name):
-        ran.append(name)
-        return 0
+        if ran is not None:
+            ran.append(name)
+        code = (codes or {}).get(name, 0)
+        if code == 0 and name in PROOF:
+            path = root / PROOF[name]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"{time.time_ns()}")
+        return code
 
+    return job
+
+
+def test_the_worker_really_starts_the_command_line(capfd):
+    assert call("--help") == 0
+    assert "rollback" in capfd.readouterr().out
+
+
+def test_success_without_a_result_is_a_failure(tmp_path):
+    assert step(tmp_path, NOW, lambda name: 0) == "train"
+    state = read(tmp_path / "serving" / "jobs.json")
+    assert state["train_failed"] is True and "has_model" not in state
+
+
+def test_first_start_trains_then_scores(tmp_path):
+    ran = []
+    job = fake(tmp_path, ran=ran)
     assert [step(tmp_path, NOW, job) for _ in range(3)] == ["train", "score", None]
     assert ran == ["train", "promote", "score"]
 
 
 def test_a_refused_model_is_not_a_failure_and_keeps_the_old_one(tmp_path):
     for _ in range(2):
-        step(tmp_path, NOW, lambda name: 0)
+        step(tmp_path, NOW, fake(tmp_path))
     later = NOW + timedelta(days=31)
-    step(tmp_path, later, lambda name: 3 if name == "promote" else 0)
+    step(tmp_path, later, fake(tmp_path, {"promote": 3}))
     state = read(tmp_path / "serving" / "jobs.json")
     assert state["gate_passed"] is False and state["train_failed"] is False
     assert state["has_model"] and due(state, later) == "score"
@@ -110,9 +134,9 @@ def test_a_refused_model_is_not_a_failure_and_keeps_the_old_one(tmp_path):
 
 def test_a_failed_job_waits_before_trying_again(tmp_path):
     for _ in range(2):
-        step(tmp_path, NOW, lambda name: 0)
+        step(tmp_path, NOW, fake(tmp_path))
     later = NOW + timedelta(days=1)
     assert step(tmp_path, later, lambda name: 1) == "score"
     assert read(tmp_path / "serving" / "jobs.json")["score_failed"] is True
-    assert step(tmp_path, later + timedelta(minutes=10), lambda name: 0) is None
-    assert step(tmp_path, later + timedelta(minutes=61), lambda name: 0) == "score"
+    assert step(tmp_path, later + timedelta(minutes=10), fake(tmp_path)) is None
+    assert step(tmp_path, later + timedelta(minutes=61), fake(tmp_path)) == "score"

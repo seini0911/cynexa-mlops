@@ -10,6 +10,7 @@ from pathlib import Path
 PUBLISH_HOUR = 15  # UTC; EPSS publishes its daily file before this
 RETRAIN_DAYS = 30
 REFUSED = 3  # exit code of "forecast promote" when the gate says no
+PROOF = {"score": "serving/status.json", "train": "mlflow/mlflow.db"}
 RETRY = {"score": timedelta(hours=1), "train": timedelta(hours=24)}
 
 
@@ -59,7 +60,13 @@ def step(root: Path, now: datetime, run_job=call) -> str | None:
         path.with_suffix(".partial").replace(path)
 
     save(**{f"{job}_tried": now.isoformat()})
+    proof = root / PROOF[job]
+    before = proof.stat().st_mtime_ns if proof.exists() else None
     code = run_job(job)
+    # An exit code can lie. The job succeeded only if it wrote its result.
+    if code == 0 and (not proof.exists() or proof.stat().st_mtime_ns == before):
+        print(f"{job} ended without writing {proof}", flush=True)
+        code = 1
     if job == "train" and code == 0:
         code = run_job("promote")
         if code == REFUSED:
@@ -75,13 +82,11 @@ def step(root: Path, now: datetime, run_job=call) -> str | None:
         save(**{f"{job}_ok": now.isoformat(), f"{job}_failed": False})
     else:
         save(**{f"{job}_failed": True})
+    print(f"job {job}: {'ok' if code == 0 else 'FAILED'}", flush=True)
     return job
 
 
 def run(root: Path) -> None:
     while True:
-        job = step(root, datetime.now(UTC))
-        if job:
-            print(f"finished job: {job}", flush=True)
-        else:
+        if step(root, datetime.now(UTC)) is None:
             time.sleep(300)

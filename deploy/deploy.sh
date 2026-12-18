@@ -28,8 +28,9 @@ release() { TAG=$1 docker compose up -d --wait --wait-timeout 300; }
 
 check() {
   local url="https://$SITE_HOST:$SITE_PORT" code
-  local curl=(curl -sS --max-time 20 --retry 5 --retry-delay 3 --retry-connrefused
-    --resolve "$SITE_HOST:$SITE_PORT:127.0.0.1" -o /dev/null -w '%{http_code}')
+  local curl=(curl -sS --max-time 20 --resolve "$SITE_HOST:$SITE_PORT:127.0.0.1" -o /dev/null -w '%{http_code}')
+  # Caddy needs a moment to open its port. Other answers are judged at once.
+  for _ in {1..10}; do "${curl[@]}" "$url/healthz" >/dev/null 2>&1 && break; sleep 2; done
   code=$("${curl[@]}" "$url/healthz")
   [[ $code == 200 ]] || { echo "/healthz answered $code" >&2; return 1; }
   code=$("${curl[@]}" "$url/metrics")
