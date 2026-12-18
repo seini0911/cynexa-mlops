@@ -16,7 +16,7 @@ services:
     read_only: true
     tmpfs: [/tmp, /home/app]
     volumes: ["data:/data", "serving:/data/serving"]
-    mem_limit: 3g
+    mem_limit: 4g # training peaks near 3 GB for a few minutes a month
     cpus: 2
     networks: [edge] # needs the internet to download data; nothing can call it
 

@@ -37,6 +37,7 @@ this number.** The recipe was also compared on these same 12 months, so the live
 - **It cannot see zero-days.** More than half of KEV entries were new or not yet public at the start of the month.
 - **KEV is not the whole truth.** It reflects what CISA sees and what matters to US agencies. Products common in Africa
   but rare there may be missing.
-- **Percentages run high.** The first run expected 30 exploited CVEs in a month where 12 to 17 are usual. Use the rank.
+- **Percentages run high.** In the backtest they added up to 249 exploited CVEs, and 145 were real: 1.7 times
+  too high. Use the rank.
 - **Famous vendors rank higher** because their history is an input. A small vendor's flaw can be underrated.
 - **Publisher text is today's version**, not always the one of the snapshot day.
